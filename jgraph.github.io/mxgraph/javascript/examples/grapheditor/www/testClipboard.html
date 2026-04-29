@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Unified Image Fetcher (URL & LocalStorage) for mxGraph</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        body {
+            font-family: 'Inter', sans-serif;
+        }
+        .modal {
+            transition: opacity 0.3s ease, visibility 0.3s ease;
+        }
+        .modal.hidden {
+            visibility: hidden;
+            opacity: 0;
+        }
+        #applyToGraphBtn:disabled {
+            opacity: 0.5;
+            cursor: not-allowed;
+        }
+    </style>
+</head>
+<body class="bg-gray-900 text-gray-200 flex items-center justify-center min-h-screen">
+
+    <!-- Main Page Content -->
+    <div class="text-center p-8">
+        <h1 class="text-4xl font-bold text-white mb-4">Image to mxGraph Style</h1>
+        <p class="text-gray-400 mb-8 max-w-2xl mx-auto">This app demonstrates fetching an image (from web or local storage) and then applying it as a style to a simulated mxGraph cell.</p>
+        <div class="flex flex-col sm:flex-row justify-center gap-4">
+            <button id="openSaveModalBtn" class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 px-6 rounded-lg shadow-lg transform hover:scale-105 transition-all duration-300">
+                1. Save Image to LocalStorage
+            </button>
+            <button id="openFetchModalBtn" class="bg-teal-600 hover:bg-teal-700 text-white font-bold py-3 px-6 rounded-lg shadow-lg transform hover:scale-105 transition-all duration-300">
+                2. Fetch & Apply to Graph
+            </button>
+        </div>
+    </div>
+
+    <!-- Modal 1: Save Base64 to LocalStorage -->
+    <div id="saveModal" class="modal hidden fixed inset-0 bg-black bg-opacity-70 flex items-center justify-center p-4">
+        <div class="bg-gray-800 rounded-xl shadow-2xl p-8 w-full max-w-lg relative border border-gray-700">
+            <button data-close-button class="absolute top-4 right-4 text-gray-500 hover:text-white transition-colors">&times;</button>
+            <h2 class="text-2xl font-bold text-white mb-4">Save Text to LocalStorage</h2>
+            <p class="text-gray-400 mb-6">Paste Base64 data (raw or as a full Data URL) into the text area below, then click save.</p>
+            <textarea id="base64Input" rows="5" class="w-full bg-gray-900 border border-gray-600 rounded-md p-3 text-gray-300 focus:ring-2 focus:ring-indigo-500 outline-none" placeholder="Paste raw Base64 data or a full Data URL here..."></textarea>
+            <div id="saveStatus" class="mt-4 text-sm text-green-400 h-5"></div>
+            <button id="saveTextareaBtn" class="mt-2 w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-3 px-6 rounded-lg shadow-lg transform hover:scale-105 transition-all duration-300">Save Text to LocalStorage</button>
+        </div>
+    </div>
+
+    <!-- Modal 2: Fetch and Apply to mxGraph Cell -->
+    <div id="fetchModal" class="modal hidden fixed inset-0 bg-black bg-opacity-70 flex items-center justify-center p-4">
+        <div class="bg-gray-800 rounded-xl shadow-2xl p-8 w-full max-w-xl relative border border-gray-700">
+            <button data-close-button class="absolute top-4 right-4 text-gray-500 hover:text-white transition-colors">&times;</button>
+            <h2 class="text-2xl font-bold text-white mb-4">Fetch Image & Apply Style</h2>
+            <p class="text-gray-400 mb-2">First, load an image. Then, apply it as a style to the simulated graph cell.</p>
+
+            <div class="w-full h-48 bg-gray-900 rounded-md flex items-center justify-center mb-4 border border-gray-700 overflow-hidden">
+                <img id="displayImage" src="" alt="Fetched image will appear here" class="max-w-full max-h-full object-contain">
+                <p id="imagePlaceholder" class="text-gray-500">Image will appear here</p>
+            </div>
+            
+            <div class="flex flex-col sm:flex-row justify-center gap-4 mb-4">
+                <button id="fetchWebBtn" class="flex-1 bg-blue-600 hover:bg-blue-700 text-white font-bold py-2 px-4 rounded-lg shadow-md transition-transform hover:scale-105">Load from Web</button>
+                <button id="fetchLocalBtn" class="flex-1 bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-4 rounded-lg shadow-md transition-transform hover:scale-105">Load from LocalStorage</button>
+            </div>
+
+            <button id="applyToGraphBtn" class="w-full bg-purple-600 hover:bg-purple-700 text-white font-bold py-3 px-6 rounded-lg shadow-lg transition-all duration-300" disabled>Apply to mxGraph Cell</button>
+            
+            <div class="mt-4 p-4 bg-gray-900 rounded-md border border-gray-700">
+                <h3 class="text-lg font-semibold text-white mb-2">Simulation Output:</h3>
+                <div id="fetchStatus" class="text-sm text-yellow-400 h-5 mb-2"></div>
+                <pre id="graphOutput" class="text-xs text-gray-300 bg-gray-900 whitespace-pre-wrap break-all"></pre>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        // --- mxGraph Mock Environment (for demonstration) ---
+        // This simulates the necessary mxGraph objects and functions.
+        const mxConstants = {
+            STYLE_IMAGE: 'image',
+            STYLE_IMAGE_WIDTH: 'imageWidth',
+            STYLE_IMAGE_HEIGHT: 'imageHeight'
+        };
+
+        const mxUtils = {
+            setStyle: function(styleString, key, value) {
+                // This mock function crudely replicates mxUtils.setStyle
+                if (styleString == null || styleString.length === 0) {
+                    return `${key}=${value}`;
+                }
+                const parts = styleString.split(';');
+                const newStyle = `${key}=${value}`;
+                let replaced = false;
+                for (let i = 0; i < parts.length; i++) {
+                    if (parts[i].startsWith(key + '=')) {
+                        parts[i] = newStyle;
+                        replaced = true;
+                        break;
+                    }
+                }
+                if (!replaced) {
+                    parts.push(newStyle);
+                }
+                return parts.join(';');
+            }
+        };
+
+        // A fake graph cell object to be "styled"
+        const mockCell = {
+            id: 'mockCell1',
+            style: 'shape=rectangle;fillColor=#FFFFFF',
+            isVertex: true
+        };
+
+        // A fake graph model
+        const mockGraphModel = {
+            beginUpdate: () => console.log('Graph model: beginUpdate()'),
+            endUpdate: () => console.log('Graph model: endUpdate()'),
+            getStyle: (cell) => cell.style,
+            setStyle: (cell, newStyle) => {
+                cell.style = newStyle;
+                console.log(`Graph model: Style for cell ${cell.id} set to "${newStyle}"`);
+            },
+            isVertex: (cell) => cell.isVertex,
+        };
+
+        // The main fake graph object
+        const graph = {
+            getSelectionCells: () => [mockCell], // Always return our mock cell as selected
+            getModel: () => mockGraphModel,
+            refresh: () => console.log('Graph: refresh() called.')
+        };
+        // --- End of mxGraph Mock Environment ---
+
+
+        // --- DOM Element References ---
+        const openSaveModalBtn = document.getElementById('openSaveModalBtn');
+        const openFetchModalBtn = document.getElementById('openFetchModalBtn');
+        const saveModal = document.getElementById('saveModal');
+        const fetchModal = document.getElementById('fetchModal');
+        const closeButtons = document.querySelectorAll('[data-close-button]');
+        const saveTextareaBtn = document.getElementById('saveTextareaBtn');
+        const base64Input = document.getElementById('base64Input');
+        const saveStatus = document.getElementById('saveStatus');
+        const displayImage = document.getElementById('displayImage');
+        const imagePlaceholder = document.getElementById('imagePlaceholder');
+        const fetchWebBtn = document.getElementById('fetchWebBtn');
+        const fetchLocalBtn = document.getElementById('fetchLocalBtn');
+        const applyToGraphBtn = document.getElementById('applyToGraphBtn');
+        const fetchStatus = document.getElementById('fetchStatus');
+        const graphOutput = document.getElementById('graphOutput');
+
+        const LOCAL_STORAGE_KEY = 'myPastedImageBase64';
+        let currentImageUrl = null; // Holds the URL of the last loaded image
+
+        // --- Modal Control Logic ---
+        function openModal(modal) { modal.classList.remove('hidden'); }
+        function closeModal(modal) { modal.classList.add('hidden'); }
+
+        openSaveModalBtn.addEventListener('click', () => openModal(saveModal));
+        openFetchModalBtn.addEventListener('click', () => openModal(fetchModal));
+
+        closeButtons.forEach(button => {
+            button.addEventListener('click', () => closeModal(button.closest('.modal')));
+        });
+        window.addEventListener('click', e => {
+            if (e.target === saveModal) closeModal(saveModal);
+            if (e.target === fetchModal) closeModal(fetchModal);
+        });
+
+        // --- Core Application Logic ---
+        saveTextareaBtn.addEventListener('click', () => {
+            const textToSave = base64Input.value;
+            if (!textToSave.trim()) {
+                saveStatus.textContent = 'Error: Text area is empty.';
+                setTimeout(() => saveStatus.textContent = '', 3000);
+                return;
+            }
+            try {
+                localStorage.setItem(LOCAL_STORAGE_KEY, textToSave);
+                saveStatus.textContent = 'Successfully saved to LocalStorage!';
+                setTimeout(() => saveStatus.textContent = '', 3000);
+            } catch (err) {
+                console.error('Failed to save to localStorage:', err);
+                saveStatus.textContent = 'Error: Could not save data.';
+            }
+        });
+
+        async function fetchImageSource(source) {
+            if (source.startsWith('local:')) {
+                const key = source.substring(6);
+                const storedData = localStorage.getItem(key);
+                if (storedData) {
+                    if (storedData.startsWith('data:image')) return storedData;
+                    return `data:image/png;base64,${storedData}`;
+                } else {
+                    throw new Error(`Image key "${key}" not found.`);
+                }
+            } else if (source.startsWith('http')) {
+                const response = await fetch(source);
+                if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+                const blob = await response.blob();
+                return URL.createObjectURL(blob);
+            } else {
+                throw new Error(`Unsupported source: ${source}`);
+            }
+        }
+
+        async function handleFetchRequest(source) {
+            fetchStatus.textContent = `Loading from ${source.startsWith('local:') ? 'LocalStorage' : 'Web'}...`;
+            graphOutput.textContent = '';
+            applyToGraphBtn.disabled = true;
+            try {
+                currentImageUrl = await fetchImageSource(source);
+                displayImage.src = currentImageUrl;
+                displayImage.hidden = false;
+                imagePlaceholder.hidden = true;
+                applyToGraphBtn.disabled = false;
+                fetchStatus.textContent = 'Image loaded. Ready to apply to graph.';
+            } catch (error) {
+                console.error('Fetch failed:', error);
+                fetchStatus.textContent = `Error: ${error.message}`;
+                currentImageUrl = null;
+            }
+        }
+
+        function applyImageToGraphCell() {
+            if (!currentImageUrl) {
+                fetchStatus.textContent = 'No image loaded to apply.';
+                return;
+            }
+            graphOutput.textContent = "Applying style...\n\n";
+            try {
+                const selectedCells = graph.getSelectionCells();
+                if (selectedCells && selectedCells.length > 0) {
+                    graph.getModel().beginUpdate();
+                    try {
+                        selectedCells.forEach(cell => {
+                            if (graph.getModel().isVertex(cell)) {
+                                graphOutput.textContent += `Original style: ${graph.getModel().getStyle(cell)}\n\n`;
+                                
+                                let styleString = graph.getModel().getStyle(cell) || '';
+                                styleString = mxUtils.setStyle(styleString, mxConstants.STYLE_IMAGE, currentImageUrl);
+                                styleString = mxUtils.setStyle(styleString, mxConstants.STYLE_IMAGE_WIDTH, '50');
+                                styleString = mxUtils.setStyle(styleString, mxConstants.STYLE_IMAGE_HEIGHT, '60');
+                                
+                                graph.getModel().setStyle(cell, styleString);
+                                graphOutput.textContent += `New generated style:\n${cell.style}`;
+                            }
+                        });
+                    } finally {
+                        graph.getModel().endUpdate();
+                    }
+                    graph.refresh();
+                    fetchStatus.textContent = 'Style applied successfully to mock cell!';
+                } else {
+                    fetchStatus.textContent = 'Simulation Error: No cell selected.';
+                }
+            } catch (error) {
+                console.error("Adding image to cell failed:", error);
+                fetchStatus.textContent = `Error: ${error.message}`;
+            }
+        }
+
+        // --- Event Listeners ---
+        fetchWebBtn.addEventListener('click', () => handleFetchRequest('https://picsum.photos/id/237/200/300'));
+        fetchLocalBtn.addEventListener('click', () => handleFetchRequest(`local:${LOCAL_STORAGE_KEY}`));
+        applyToGraphBtn.addEventListener('click', applyImageToGraphCell);
+
+    </script>
+</body>
+</html>

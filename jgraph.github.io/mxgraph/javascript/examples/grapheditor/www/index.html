@@ -1,0 +1,537 @@
+<!--[if IE]><meta http-equiv="X-UA-Compatible" content="IE=5,IE=9" ><![endif]-->
+<!DOCTYPE html>
+<html>
+
+<head>
+    <title>Grapheditor</title>
+    <meta http-equiv="Content-Type" content="text/html; charset=utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <link rel="stylesheet" type="text/css" href="styles/grapheditor.css">
+    <script type="text/javascript">
+        // Parses URL parameters. Supported parameters are:
+        // - lang=xy: Specifies the language of the user interface.
+        // - touch=1: Enables a touch-style user interface.
+        // - storage=local: Enables HTML5 local storage.
+        // - chrome=0: Chromeless mode.
+        var urlParams = (function(url) {
+            var result = new Object();
+            var idx = url.lastIndexOf('?');
+
+            if (idx > 0) {
+                var params = url.substring(idx + 1).split('&');
+
+                for (var i = 0; i < params.length; i++) {
+                    idx = params[i].indexOf('=');
+
+                    if (idx > 0) {
+                        result[params[i].substring(0, idx)] = params[i].substring(idx + 1);
+                    }
+                }
+            }
+
+            return result;
+        })(window.location.href);
+
+        // Default resources are included in grapheditor resources
+        mxLoadResources = false;
+    </script>
+    <script type="text/javascript" src="js/Init.js"></script>
+    <script type="text/javascript" src="deflate/pako.min.js"></script>
+    <script type="text/javascript" src="deflate/base64.js"></script>
+    <script type="text/javascript" src="jscolor/jscolor.js"></script>
+    <script type="text/javascript" src="sanitizer/sanitizer.min.js"></script>
+    <script type="text/javascript" src="../../../src/js/mxClient.js"></script>
+    <script type="text/javascript" src="js/EditorUi.js"></script>
+    <script type="text/javascript" src="js/Editor.js"></script>
+    <script type="text/javascript" src="js/Sidebar.js"></script>
+    <script type="text/javascript" src="js/Graph.js"></script>
+    <script type="text/javascript" src="js/Format.js"></script>
+    <script type="text/javascript" src="js/Shapes.js"></script>
+    <script type="text/javascript" src="js/Actions.js"></script>
+    <script type="text/javascript" src="js/Menus.js"></script>
+    <script type="text/javascript" src="js/Toolbar.js"></script>
+    <script type="text/javascript" src="js/Dialogs.js"></script>
+    <span id="full_dir_container" full_dir="test"></span>
+    <style>
+        .bookmarkgraph-btn {
+            margin: 2px; 
+            cursor: pointer; 
+            border: dashed 1px;
+        }
+    </style>
+</head>
+
+<body class="geEditor">
+    <script type="text/javascript">
+        // Extends EditorUi to update I/O action states based on availability of backend
+        (function() {
+            var editorUiInit = EditorUi.prototype.init;
+
+            EditorUi.prototype.init = function() {
+                editorUiInit.apply(this, arguments);
+                this.actions.get('export').setEnabled(false);
+
+                // Updates action states which require a backend
+                if (!Editor.useLocalStorage) {
+                    mxUtils.post(OPEN_URL, '', mxUtils.bind(this, function(req) {
+                        var enabled = req.getStatus() != 404;
+                        this.actions.get('open').setEnabled(enabled || Graph.fileSupport);
+                        this.actions.get('import').setEnabled(enabled || Graph.fileSupport);
+                        this.actions.get('save').setEnabled(enabled);
+                        this.actions.get('saveAs').setEnabled(enabled);
+                        this.actions.get('export').setEnabled(enabled);
+                    }));
+                }
+            };
+
+            // Adds required resources (disables loading of fallback properties, this can only
+            // be used if we know that all keys are defined in the language specific file)
+            mxResources.loadDefaultBundle = false;
+            var bundle = mxResources.getDefaultBundle(RESOURCE_BASE, mxLanguage) ||
+                mxResources.getSpecialBundle(RESOURCE_BASE, mxLanguage);
+
+            // Fixes possible asynchronous requests
+            mxUtils.getAll([bundle, STYLE_PATH + '/default.xml'], function(xhr) {
+                // Adds bundle text to resources
+                mxResources.parse(xhr[0].getText());
+
+                // Configures the default graph theme
+                var themes = new Object();
+                themes[Graph.prototype.defaultThemeName] = xhr[1].getDocumentElement();
+
+                // Main
+                window.editorUi = new EditorUi(new Editor(urlParams['chrome'] == '0', themes));
+                window.graph = window.editorUi.editor.graph;
+
+                // Explicitly enable buttons after graph is initialized
+                window.editorUi.actions.get('export').setEnabled(true);
+                window.editorUi.actions.get('open').setEnabled(true || Graph.fileSupport);
+                window.editorUi.actions.get('import').setEnabled(true || Graph.fileSupport);
+                window.editorUi.actions.get('save').setEnabled(true);
+                window.editorUi.actions.get('saveAs').setEnabled(true);
+                
+            }, function() {
+                document.body.innerHTML = '<center style="margin-top:10%;">Error loading resource files. Please check browser console.</center>';
+            });
+        })();
+    </script>
+    <button onclick="document.getElementById('modalOverlay').style.display='flex'" style="padding: 10px 20px; background: #007bff; color: white; border: none; border-radius: 4px; cursor: pointer;">
+    Open Modal
+    </button>
+    
+    <div id="modalOverlay" style="display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%; background: rgba(0,0,0,0.5); justify-content: center; align-items: center; z-index: 1000;" onclick="event.target === this && (document.getElementById('modalOverlay').style.display = 'none')">
+        <div style="background: white; padding: 20px; border-radius: 8px; box-shadow: 0 2px 10px rgba(0,0,0,0.2); position: absolute; max-width: 600px; width: 80%; top: 50%; left: 50%; transform: translate(-50%, -50%);">
+            <div style="position: absolute; top: 10px; right: 10px; cursor: pointer; font-size: 24px;" onclick="document.getElementById('modalOverlay').style.display='none'">
+            &times;
+            </div>
+            <div style="padding: 20px;">
+            <h2 style="margin-top: 0; color: #333;">QOQORO Notes Bookmark</h2>
+            <p style="color: #666;">Sync_id : <script>document.write(localStorage.getItem('the_selected_sync_id'));</script></p>
+            <p style="color: #666;">Note File : <script>document.write(decodeURIComponent(localStorage.getItem('graphbookmark_address')));</script></p>
+            <div id="syncStatus" style="margin: 10px 0; min-height: 20px;"></div>
+            <div style="margin-top: 20px; display: flex; gap: 10px; justify-content: flex-end;">
+                <button style="padding: 8px 16px; background: #6c757d; color: white; border: none; border-radius: 4px; cursor: pointer;" 
+                        onclick="updateUrl_andGoto_Bookmark(`/index.html#fetchqnote=${encodeURIComponent(localStorage.getItem('graphbookmark_address'))}`)">
+                    Go to Bookmark
+                </button>
+                <button style="padding: 8px 16px; background: #007bff; color: white; border: none; border-radius: 4px; cursor: pointer;" 
+                        onclick="syncBookmarkWithNotes({
+                          onComplete: () => {
+                            // Optional: Add any post-sync actions
+                          },
+                          onError: (err) => {
+                            console.error('Sync error:', err);
+                          }
+                        })">
+                    Sync this with References in Notes
+                </button>
+            </div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+    function updateUrl_andGoto_Bookmark(url) {
+        window.parent.postMessage({
+                  type: 'updateUrl',
+                  url: url
+                }, '*');
+    }
+    // Simple click handling (already included in inline onclick handlers)
+    function open_BookmarkModal() {
+        document.getElementById('modalOverlay').style.display = 'flex';
+    }
+    </script>
+    <script>
+    // QNote notebook bridge (MessagePort + XHR) for notebook iframe integration.
+    // This is designed to match the message contract documented in:
+    // - linkingnotes.md
+    // - PORT_XHR_NOTEBOOK_COMMUNICATION.md
+    (function() {
+        try {
+            var candidates = [];
+            try {
+                if (window.location && /^https?:$/i.test(window.location.protocol)) {
+                    candidates.push(window.location.origin);
+                }
+            } catch (e) {}
+            try {
+                if (window.parent && window.parent !== window && /^https?:$/i.test(window.parent.location.protocol)) {
+                    candidates.push(window.parent.location.origin);
+                }
+            } catch (e) {}
+            try {
+                var storedUrlAddress = (localStorage.getItem('urladdress') || '').trim();
+                if (storedUrlAddress) candidates.push(storedUrlAddress);
+            } catch (e) {}
+
+            for (var i = 0; i < candidates.length; i++) {
+                try {
+                    var resolvedUrl = new URL(candidates[i], window.location.href);
+                    if (!/^https?:$/i.test(resolvedUrl.protocol)) continue;
+                    localStorage.setItem('urladdress', resolvedUrl.origin.replace(/\/+$/, ''));
+                    break;
+                } catch (e) {}
+            }
+        } catch (e) {}
+
+        try {
+            if (!document.getElementById('full_dir_container')) {
+                var fullDir = document.createElement('span');
+                fullDir.id = 'full_dir_container';
+                fullDir.setAttribute('full_dir', '.');
+                fullDir.style.display = 'none';
+                document.body.appendChild(fullDir);
+            }
+        } catch (e) {}
+
+        var notebookBridge = {
+            port: null,
+            iframe: null,
+            currentNoteId: null
+        };
+
+        function encodeNotePath(noteId) {
+            return String(noteId || '')
+                .split('/')
+                .filter(Boolean)
+                .map(encodeURIComponent)
+                .join('/');
+        }
+
+        function xhrLoadNote(noteId, cb) {
+            var xhr = new XMLHttpRequest();
+            xhr.open('GET', '/api/notes/' + encodeNotePath(noteId), true);
+            xhr.responseType = 'json';
+
+            xhr.onload = function() {
+                if (xhr.status >= 200 && xhr.status < 300) {
+                    cb(null, xhr.response || {});
+                } else {
+                    cb(new Error('Load failed: HTTP ' + xhr.status));
+                }
+            };
+
+            xhr.onerror = function() {
+                cb(new Error('Network error while loading note'));
+            };
+
+            xhr.send();
+        }
+
+        function xhrSaveNote(noteId, doc, cb) {
+            var xhr = new XMLHttpRequest();
+            xhr.open('POST', '/api/notes/' + encodeNotePath(noteId), true);
+            xhr.setRequestHeader('Content-Type', 'application/json');
+            xhr.responseType = 'json';
+
+            xhr.onload = function() {
+                if (xhr.status >= 200 && xhr.status < 300) {
+                    cb(null, xhr.response || {});
+                } else {
+                    cb(new Error('Save failed: HTTP ' + xhr.status));
+                }
+            };
+
+            xhr.onerror = function() {
+                cb(new Error('Network error while saving note'));
+            };
+
+            xhr.send(JSON.stringify({ doc: doc }));
+        }
+
+        function setupNotebookPortBridge(iframeEl, noteId) {
+            if (!iframeEl || !iframeEl.contentWindow) {
+                console.warn('[QNoteBridge] iframe is not ready');
+                return null;
+            }
+
+            var channel = new MessageChannel();
+            notebookBridge.port = channel.port1;
+            notebookBridge.iframe = iframeEl;
+            notebookBridge.currentNoteId = noteId || null;
+
+            notebookBridge.port.onmessage = function(event) {
+                var msg = event.data || {};
+
+                if (msg.type === 'LOAD_NOTE') {
+                    var loadNoteId = msg.noteId || notebookBridge.currentNoteId;
+                    if (!loadNoteId) {
+                        notebookBridge.port.postMessage({
+                            type: 'LOAD_NOTE_ERROR',
+                            error: 'No noteId provided'
+                        });
+                        return;
+                    }
+
+                    notebookBridge.currentNoteId = loadNoteId;
+                    xhrLoadNote(loadNoteId, function(err, payload) {
+                        if (err) {
+                            notebookBridge.port.postMessage({
+                                type: 'LOAD_NOTE_ERROR',
+                                noteId: loadNoteId,
+                                error: err.message
+                            });
+                            return;
+                        }
+
+                        notebookBridge.port.postMessage({
+                            type: 'LOAD_NOTE_SUCCESS',
+                            noteId: loadNoteId,
+                            doc: (payload && payload.doc) || []
+                        });
+                    });
+                    return;
+                }
+
+                if (msg.type === 'SAVE_NOTE') {
+                    var saveNoteId = msg.noteId || notebookBridge.currentNoteId;
+                    if (!saveNoteId) {
+                        notebookBridge.port.postMessage({
+                            type: 'SAVE_NOTE_ERROR',
+                            error: 'No noteId provided'
+                        });
+                        return;
+                    }
+
+                    notebookBridge.currentNoteId = saveNoteId;
+                    xhrSaveNote(saveNoteId, msg.doc || [], function(err) {
+                        if (err) {
+                            notebookBridge.port.postMessage({
+                                type: 'SAVE_NOTE_ERROR',
+                                noteId: saveNoteId,
+                                error: err.message
+                            });
+                            return;
+                        }
+
+                        notebookBridge.port.postMessage({
+                            type: 'SAVE_NOTE_SUCCESS',
+                            noteId: saveNoteId
+                        });
+                    });
+                    return;
+                }
+            };
+
+            notebookBridge.port.start();
+
+            iframeEl.contentWindow.postMessage(
+                { type: 'PORT_INIT', noteId: notebookBridge.currentNoteId },
+                '*',
+                [channel.port2]
+            );
+
+            return notebookBridge.port;
+        }
+
+        function openNotebookNote(noteId) {
+            if (!notebookBridge.port) {
+                console.warn('[QNoteBridge] bridge not initialized yet');
+                return false;
+            }
+            notebookBridge.currentNoteId = noteId;
+            notebookBridge.port.postMessage({ type: 'OPEN_NOTE', noteId: noteId });
+            return true;
+        }
+
+        function requestNotebookSave(noteId) {
+            if (!notebookBridge.port) {
+                console.warn('[QNoteBridge] bridge not initialized yet');
+                return false;
+            }
+            notebookBridge.port.postMessage({
+                type: 'REQUEST_SAVE_NOTE',
+                noteId: noteId || notebookBridge.currentNoteId
+            });
+            return true;
+        }
+
+        function getHashParams() {
+            var hash = (window.location.hash || '').replace(/^#/, '');
+            var out = {};
+            if (!hash) return out;
+            hash.split('&').forEach(function(part) {
+                var idx = part.indexOf('=');
+                if (idx === -1) return;
+                var key = part.substring(0, idx);
+                var val = part.substring(idx + 1);
+                out[key] = decodeURIComponent(val || '');
+            });
+            return out;
+        }
+
+        function handleNotebookHashNavigation() {
+            var params = getHashParams();
+            if (params.fetchqnote) {
+                openNotebookNote(params.fetchqnote);
+            }
+            if (params.fetchnote) {
+                openNotebookNote(params.fetchnote);
+            }
+        }
+
+        function extractLinkedNoteId(urlish) {
+            var raw = String(urlish || '');
+            if (!raw) return '';
+
+            // Support hash-based links like #fetchnote=... and #fetchqnote=...
+            var hashIdx = raw.indexOf('#');
+            var hash = hashIdx >= 0 ? raw.substring(hashIdx + 1) : (raw.charAt(0) === '#' ? raw.substring(1) : '');
+            if (hash) {
+                var params = new URLSearchParams(hash);
+                var hNote = params.get('fetchnote') || params.get('fetchqnote');
+                if (hNote) return decodeURIComponent(hNote);
+            }
+
+            // Support direct local json links
+            try {
+                var u = new URL(raw, window.location.href);
+                if (u.origin === window.location.origin && /\.json$/i.test(u.pathname)) {
+                    return decodeURIComponent(u.pathname.replace(/^\/+/, ''));
+                }
+            } catch (e) {}
+
+            return '';
+        }
+
+        function requestHostOpenJsonNote(noteId) {
+            if (!noteId) return false;
+            window.parent.postMessage({
+                type: 'open-json-note-in-editor',
+                noteId: noteId
+            }, '*');
+            return true;
+        }
+
+        function findClickableAnchor(el) {
+            var cur = el;
+            while (cur && cur !== document && cur !== document.body) {
+                var tag = (cur.tagName || '').toLowerCase();
+                if (tag === 'a') return cur;
+                cur = cur.parentNode;
+            }
+            return null;
+        }
+
+        function getAnchorHref(anchor) {
+            if (!anchor) return '';
+            if (typeof anchor.getAttribute === 'function') {
+                return anchor.getAttribute('href') ||
+                       anchor.getAttribute('xlink:href') ||
+                       '';
+            }
+            if (anchor.href && typeof anchor.href.baseVal === 'string') return anchor.href.baseVal;
+            if (typeof anchor.href === 'string') return anchor.href;
+            return '';
+        }
+
+        // Public API for later integration points in mxgraph custom scripts.
+        window.QNoteNotebookBridge = {
+            setupNotebookPortBridge: setupNotebookPortBridge,
+            openNotebookNote: openNotebookNote,
+            requestNotebookSave: requestNotebookSave,
+            xhrLoadNote: xhrLoadNote,
+            xhrSaveNote: xhrSaveNote,
+            getState: function() {
+                return {
+                    hasPort: !!notebookBridge.port,
+                    currentNoteId: notebookBridge.currentNoteId,
+                    iframe: notebookBridge.iframe
+                };
+            }
+        };
+
+        window.addEventListener('hashchange', handleNotebookHashNavigation);
+        window.addEventListener('message', function(event) {
+            var msg = event.data || {};
+            if (msg.type === 'qnote-bridge-connect' && msg.iframeId) {
+                var iframe = document.getElementById(msg.iframeId);
+                if (iframe) setupNotebookPortBridge(iframe, msg.noteId || null);
+            }
+            if (msg.type === 'mxgraph-open-diagram' && msg.path) {
+                try {
+                    if (typeof window.handleClick_forDiagram === 'function') {
+                        window.handleClick_forDiagram(msg.path);
+                    } else {
+                        console.warn('[mxgraph] handleClick_forDiagram not ready');
+                    }
+                } catch (err) {
+                    console.error('[mxgraph] Failed to open diagram from host:', err);
+                }
+            }
+        });
+
+        // Intercept links to local .json notes and ask host shell (main page.html)
+        // to switch to the notebook editor and open the note there.
+        function interceptNoteLinkNavigation(event) {
+            if (event.defaultPrevented) return;
+
+            var target = event.target;
+            var anchor = findClickableAnchor(target);
+            if (!anchor) return;
+
+            var rawHref = getAnchorHref(anchor);
+            if (!rawHref || rawHref.indexOf('javascript:') === 0) return;
+            var noteId = extractLinkedNoteId(rawHref);
+            if (!noteId) return;
+
+            event.preventDefault();
+            event.stopPropagation();
+            if (typeof event.stopImmediatePropagation === 'function') {
+                event.stopImmediatePropagation();
+            }
+            requestHostOpenJsonNote(noteId);
+        }
+
+        // Capture multiple event types because some browsers / SVG links / mxgraph handlers
+        // may trigger navigation outside the normal click path.
+        document.addEventListener('mousedown', interceptNoteLinkNavigation, true);
+        document.addEventListener('click', interceptNoteLinkNavigation, true);
+        document.addEventListener('auxclick', interceptNoteLinkNavigation, true);
+
+        // Fallback: some flows may call window.open for note links. Redirect those to parent shell.
+        var nativeWindowOpen = window.open;
+        window.open = function(url, target, features) {
+            var noteId = extractLinkedNoteId(url);
+            if (noteId) {
+                requestHostOpenJsonNote(noteId);
+                return null;
+            }
+            return nativeWindowOpen.call(window, url, target, features);
+        };
+
+        // Run once on startup in case page opens with #fetchqnote=...
+        setTimeout(handleNotebookHashNavigation, 0);
+    })();
+    </script>
+    <script src="js/addCscript.js"></script>
+    <script src="js/cscript_api.js"></script>
+    <script src="append_cell.js"></script>
+    <script src="save_and_load_graph.js"></script>
+    <script src="bookmark.js"></script>
+    <script src="addImage.js"></script>
+</body>
+
+</html>
+
